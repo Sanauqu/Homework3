@@ -1,0 +1,12 @@
+Artificial Intelligence:Stuart Russell:9780134610993:2
+Clean Architecture:Robert Martin:9780134494166:4
+Code Complete:Steve McConnell:9780735619678:3
+Design Patterns:Erich Gamma:9780201633610:5
+Effective Java:Joshua Bloch:9780134685991:5
+Head First Design Patterns:Eric Freeman:9780596007126:6
+Introduction to Algorithms:Thomas H. Cormen:9780262033848:2
+New Story:John Smith:9999999999999:4
+Refactoring:Martin Fowler:9780134757599:4
+The Mythical Man-Month:Frederick P. Brooks Jr.:9780201835953:3
+The Pragmatic Programmer:Andrew Hunt:9780135957059:3
+
