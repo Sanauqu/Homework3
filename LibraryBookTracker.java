@@ -8,7 +8,6 @@ import java.util.List;
 
 public class LibraryBookTracker {
 
-   
     private static int validRecordsProcessed = 0;
     private static int searchResults = 0;
     private static int booksAdded = 0;
@@ -19,55 +18,48 @@ public class LibraryBookTracker {
         Path catalogPath = null;
         Path logPath = null;
 
+        // Shared list between both threads
+        List<Book> sharedCatalog = new ArrayList<>();
+
         try {
-            // 1) check args length
+            // 1) Check args length
             if (args.length < 2) {
                 throw new InsufficientArgumentsException("Fewer than two command-line arguments.");
             }
 
             String catalogFile = args[0];
-            String operationArg = args[1];
+            String operationsFile = args[1];
 
-            // 2) check file name ends with .txt
+            // 2) Check file name ends with .txt
             if (!catalogFile.endsWith(".txt")) {
                 throw new InvalidFileNameException("First argument does not end with .txt.");
             }
 
+            if (!operationsFile.endsWith(".txt")) {
+                throw new InvalidFileNameException("Second argument does not end with .txt.");
+            }
+
             catalogPath = Paths.get(catalogFile);
 
-            // 3) auto-create directory and file if not exist
+            // 3) Auto-create directory and file if not exist
             createFileIfMissing(catalogPath);
 
             logPath = getLogPath(catalogPath);
 
-            // 4) read catalog and parse valid books (invalid lines -> log + continue)
-            List<Book> books = readBooksFromCatalog(catalogPath, logPath);
+            Path opsPath = Paths.get(operationsFile);
+            createFileIfMissing(opsPath);
 
-            // 5) decide operation by args[1]
-            if (isExactly13Digits(operationArg)) {
-                
-                doIsbnSearch(books, operationArg);
 
-            } else if (looksLikeNewRecord(operationArg)) {
-                
-                Book newBook = parseRecordToBook(operationArg); 
-                addBookToCatalogAndSave(books, newBook, catalogPath);
+            // Thread 1: File reader task
+            Thread fileThread = new Thread(new CatalogFileReaderTask(catalogPath, logPath, sharedCatalog));
+            fileThread.start();
+            fileThread.join(); 
 
-                
-                printHeader();
-                printBook(newBook);
 
-                booksAdded = 1;  
-
-            } else if (operationArg.contains(":")) {
-                
-                throw new MalformedBookEntryException(
-                        "Operation argument has ':' but is not in title:author:isbn:copies format."
-                );
-
-            } else {
-                doTitleSearch(books, operationArg);
-            }
+            // Thread 2: Operation analyzer task
+            Thread opThread = new Thread(new OperationAnalyzerTask(operationsFile, catalogPath, logPath, sharedCatalog));
+            opThread.start();
+            opThread.join(); 
 
         } catch (BookCatalogException e) {
             errorsEncountered++;
@@ -76,31 +68,44 @@ public class LibraryBookTracker {
                 try {
                     String offending = (args.length >= 2) ? args[1] : "<missing args[1]>";
                     writeLog(logPath, offending, e);
-                } catch (IOException ignored) {
-                }
+                } catch (IOException ignored) { }
             }
 
             System.out.println("Error: " + e.getMessage());
+
+        } catch (InterruptedException e) {
+            errorsEncountered++;
+            System.out.println("Unexpected error: Thread interrupted.");
 
         } catch (Exception e) {
             errorsEncountered++;
             System.out.println("Unexpected error: " + e.getMessage());
 
         } finally {
-            // 8) Statistics (print at end)
+            
             System.out.println();
             System.out.println("Valid records processed: " + validRecordsProcessed);
             System.out.println("Search results: " + searchResults);
             System.out.println("Books added: " + booksAdded);
             System.out.println("Errors encountered: " + errorsEncountered);
 
-            // 9) Final mandatory message always
+            
             System.out.println("Thank you for using the Library Book Tracker.");
         }
     }
 
    
-    private static List<Book> readBooksFromCatalog(Path catalogPath, Path logPath) throws IOException {
+    public static void incrementErrors() {
+        errorsEncountered++;
+    }
+
+    public static void incrementBooksAdded() {
+        booksAdded++;
+    }
+
+    
+
+    public static List<Book> readBooksFromCatalog(Path catalogPath, Path logPath) throws IOException {
 
         List<Book> books = new ArrayList<>();
         List<String> lines = Files.readAllLines(catalogPath, StandardCharsets.UTF_8);
@@ -117,16 +122,14 @@ public class LibraryBookTracker {
                 validRecordsProcessed++;
             } catch (BookCatalogException e) {
                 errorsEncountered++;
-                writeLog(logPath, trimmed, e); 
-               
+                writeLog(logPath, trimmed, e);
             }
         }
 
         return books;
     }
 
-    
-    private static Book parseRecordToBook(String record) throws BookCatalogException {
+    public static Book parseRecordToBook(String record) throws BookCatalogException {
 
         String[] parts = record.split(":", -1);
 
@@ -165,8 +168,7 @@ public class LibraryBookTracker {
         return new Book(title, author, isbn, copies);
     }
 
-    
-    private static void doTitleSearch(List<Book> books, String keyword) {
+    public static void doTitleSearch(List<Book> books, String keyword) {
 
         String kw = keyword.toLowerCase();
         int count = 0;
@@ -180,10 +182,10 @@ public class LibraryBookTracker {
             }
         }
 
-        searchResults = count; 
+        searchResults = count;
     }
 
-    private static void doIsbnSearch(List<Book> books, String isbn) throws DuplicateISBNException {
+    public static void doIsbnSearch(List<Book> books, String isbn) throws DuplicateISBNException {
 
         int count = 0;
         Book found = null;
@@ -195,7 +197,7 @@ public class LibraryBookTracker {
             }
         }
 
-        // if more than one book has same ISBN -> DuplicateISBNException
+        
         if (count > 1) {
             throw new DuplicateISBNException("More than one book with the same ISBN found in an ISBN search.");
         }
@@ -205,17 +207,17 @@ public class LibraryBookTracker {
             printBook(found);
         }
 
-        searchResults = count; // 0 if not found
+        searchResults = count;
     }
 
-    private static void addBookToCatalogAndSave(List<Book> books, Book newBook, Path catalogPath) throws IOException {
+    public static void addBookToCatalogAndSave(List<Book> books, Book newBook, Path catalogPath) throws IOException {
 
         books.add(newBook);
 
-        // keep file alphabetically sorted by title
+        
         sortBooksByTitle(books);
 
-        // rewrite file
+        
         List<String> outLines = new ArrayList<>();
         for (Book b : books) {
             outLines.add(b.toFileLine());
@@ -226,13 +228,11 @@ public class LibraryBookTracker {
                 StandardOpenOption.TRUNCATE_EXISTING);
     }
 
-   
-    private static void sortBooksByTitle(List<Book> books) {
+    public static void sortBooksByTitle(List<Book> books) {
         Collections.sort(books, (a, b) -> a.getTitle().compareToIgnoreCase(b.getTitle()));
     }
 
-   
-    private static boolean isExactly13Digits(String s) {
+    public static boolean isExactly13Digits(String s) {
         if (s == null) return false;
         if (s.length() != 13) return false;
 
@@ -244,39 +244,36 @@ public class LibraryBookTracker {
         return true;
     }
 
-    private static boolean looksLikeNewRecord(String s) {
+    public static boolean looksLikeNewRecord(String s) {
         if (s == null) return false;
         String[] parts = s.split(":", -1);
         return parts.length == 4;
     }
 
-   
-    private static void createFileIfMissing(Path catalogPath) throws IOException {
+    public static void createFileIfMissing(Path path) throws IOException {
 
-        Path parent = catalogPath.getParent();
+        Path parent = path.getParent();
 
         if (parent != null && !Files.exists(parent)) {
             Files.createDirectories(parent);
         }
 
-        if (!Files.exists(catalogPath)) {
-            Files.createFile(catalogPath);
+        if (!Files.exists(path)) {
+            Files.createFile(path);
         }
     }
 
-    private static Path getLogPath(Path catalogPath) {
+    public static Path getLogPath(Path catalogPath) {
         Path parent = catalogPath.getParent();
 
         if (parent == null) {
-            // same folder (current directory)
             return Paths.get("errors.log");
         }
 
         return parent.resolve("errors.log");
     }
 
-  
-    private static void writeLog(Path logPath, String offendingText, Exception e) throws IOException {
+    public static void writeLog(Path logPath, String offendingText, Exception e) throws IOException {
 
         String line = "[" + LocalDateTime.now() + "] " +
                 "INVALID: \"" + offendingText + "\" - " +
@@ -289,13 +286,12 @@ public class LibraryBookTracker {
                 StandardOpenOption.APPEND);
     }
 
-    
-    private static void printHeader() {
+    public static void printHeader() {
         System.out.printf("%-30s %-20s %-15s %5s%n", "Title", "Author", "ISBN", "Copies");
         System.out.println("--------------------------------------------------------------------------");
     }
 
-    private static void printBook(Book b) {
+    public static void printBook(Book b) {
         System.out.printf("%-30s %-20s %-15s %5d%n",
                 b.getTitle(),
                 b.getAuthor(),
